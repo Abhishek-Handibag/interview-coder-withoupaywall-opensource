@@ -477,14 +477,14 @@ export class ProcessingHelper {
         const messages = [
           {
             role: "system" as const, 
-            content: "You are a coding challenge interpreter. Analyze the screenshot of the coding problem and extract all relevant information. Return the information in JSON format with these fields: problem_statement, constraints, example_input, example_output. Just return the structured JSON without any other text."
+            content: "You are a question analyzer. Analyze the screenshot and determine if it's a coding problem or an MCQ (Multiple Choice Question). Return the information in JSON format with these fields: problem_type (either 'coding' or 'mcq'), problem_statement, and if it's an MCQ include: options (array of choices), mcq_type ('single' or 'multiple'). If it's a coding problem include: constraints, example_input, example_output. Just return the structured JSON without any other text."
           },
           {
             role: "user" as const,
             content: [
               {
                 type: "text" as const, 
-                text: `Extract the coding problem details from these screenshots. Return in JSON format. Preferred coding language we gonna use for this problem is ${language}.`
+                text: `Analyze this screenshot and determine if it's a coding problem or an MCQ. Return in JSON format. If it's a coding problem, preferred coding language we gonna use is ${language}.`
               },
               ...imageDataList.map(data => ({
                 type: "image_url" as const,
@@ -531,7 +531,7 @@ export class ProcessingHelper {
               role: "user",
               parts: [
                 {
-                  text: `You are a coding challenge interpreter. Analyze the screenshots of the coding problem and extract all relevant information. Return the information in JSON format with these fields: problem_statement, constraints, example_input, example_output. Just return the structured JSON without any other text. Preferred coding language we gonna use for this problem is ${language}.`
+                  text: `You are a question analyzer. Analyze the screenshots and determine if it's a coding problem or an MCQ (Multiple Choice Question). Return the information in JSON format with these fields: problem_type (either 'coding' or 'mcq'), problem_statement, and if it's an MCQ include: options (array of choices), mcq_type ('single' or 'multiple'). If it's a coding problem include: constraints, example_input, example_output. Just return the structured JSON without any other text. If it's a coding problem, preferred coding language we gonna use is ${language}.`
                 },
                 ...imageDataList.map(data => ({
                   inlineData: {
@@ -589,7 +589,7 @@ export class ProcessingHelper {
               content: [
                 {
                   type: "text" as const,
-                  text: `Extract the coding problem details from these screenshots. Return in JSON format with these fields: problem_statement, constraints, example_input, example_output. Preferred coding language is ${language}.`
+                  text: `Analyze the screenshots and determine if it's a coding problem or an MCQ (Multiple Choice Question). Return the information in JSON format with these fields: problem_type (either 'coding' or 'mcq'), problem_statement, and if it's an MCQ include: options (array of choices), mcq_type ('single' or 'multiple'). If it's a coding problem include: constraints, example_input, example_output. If it's a coding problem, preferred coding language is ${language}.`
                 },
                 ...imageDataList.map(data => ({
                   type: "image" as const,
@@ -654,27 +654,52 @@ export class ProcessingHelper {
           problemInfo
         );
 
-        // Generate solutions after successful extraction
-        const solutionsResult = await this.generateSolutionsHelper(signal);
-        if (solutionsResult.success) {
-          // Clear any existing extra screenshots before transitioning to solutions view
-          this.screenshotHelper.clearExtraScreenshotQueue();
-          
-          // Final progress update
-          mainWindow.webContents.send("processing-status", {
-            message: "Solution generated successfully",
-            progress: 100
-          });
-          
-          mainWindow.webContents.send(
-            this.deps.PROCESSING_EVENTS.SOLUTION_SUCCESS,
-            solutionsResult.data
-          );
-          return { success: true, data: solutionsResult.data };
+        // Check if this is an MCQ or coding problem and generate appropriate solution
+        if (problemInfo.problem_type === "mcq") {
+          const mcqResult = await this.generateMCQSolutionHelper(signal);
+          if (mcqResult.success) {
+            // Clear any existing extra screenshots before transitioning to solutions view
+            this.screenshotHelper.clearExtraScreenshotQueue();
+            
+            // Final progress update
+            mainWindow.webContents.send("processing-status", {
+              message: "MCQ solution generated successfully",
+              progress: 100
+            });
+            
+            mainWindow.webContents.send(
+              this.deps.PROCESSING_EVENTS.SOLUTION_SUCCESS,
+              mcqResult.data
+            );
+            return { success: true, data: mcqResult.data };
+          } else {
+            throw new Error(
+              mcqResult.error || "Failed to generate MCQ solution"
+            );
+          }
         } else {
-          throw new Error(
-            solutionsResult.error || "Failed to generate solutions"
-          );
+          // Generate coding solutions after successful extraction
+          const solutionsResult = await this.generateSolutionsHelper(signal);
+          if (solutionsResult.success) {
+            // Clear any existing extra screenshots before transitioning to solutions view
+            this.screenshotHelper.clearExtraScreenshotQueue();
+            
+            // Final progress update
+            mainWindow.webContents.send("processing-status", {
+              message: "Solution generated successfully",
+              progress: 100
+            });
+            
+            mainWindow.webContents.send(
+              this.deps.PROCESSING_EVENTS.SOLUTION_SUCCESS,
+              solutionsResult.data
+            );
+            return { success: true, data: solutionsResult.data };
+          } else {
+            throw new Error(
+              solutionsResult.error || "Failed to generate solutions"
+            );
+          }
         }
       }
 
@@ -979,6 +1004,230 @@ Your solution should be efficient, well-commented, and handle edge cases.
       
       console.error("Solution generation error:", error);
       return { success: false, error: error.message || "Failed to generate solution" };
+    }
+  }
+
+  private async generateMCQSolutionHelper(signal: AbortSignal) {
+    try {
+      const problemInfo = this.deps.getProblemInfo();
+      const config = configHelper.loadConfig();
+      const mainWindow = this.deps.getMainWindow();
+
+      if (!problemInfo) {
+        throw new Error("No problem info available");
+      }
+
+      // Update progress status
+      if (mainWindow) {
+        mainWindow.webContents.send("processing-status", {
+          message: "Analyzing MCQ and generating answer...",
+          progress: 60
+        });
+      }
+
+      // Create prompt for MCQ solution generation
+      const options = problemInfo.options || [];
+      const optionsText = options.map((option: string, index: number) => `${String.fromCharCode(65 + index)}. ${option}`).join('\n');
+      
+      const promptText = `
+Analyze the following Multiple Choice Question and provide the correct answer with detailed explanation:
+
+QUESTION:
+${problemInfo.problem_statement}
+
+OPTIONS:
+${optionsText}
+
+MCQ TYPE: ${problemInfo.mcq_type || 'single'} choice
+
+Please provide your response in the following format:
+1. Correct Answer: [Letter and full option text]
+2. Detailed Explanation: [Why this answer is correct]
+3. Reasoning: [Step-by-step reasoning that led to this answer]
+4. Why Other Options Are Wrong: [Brief explanation for each incorrect option]
+
+Your analysis should be thorough and educational.
+`;
+
+      let responseContent;
+      
+      if (config.apiProvider === "openai") {
+        // OpenAI processing
+        if (!this.openaiClient) {
+          return {
+            success: false,
+            error: "OpenAI API key not configured. Please check your settings."
+          };
+        }
+        
+        // Send to OpenAI API
+        const mcqResponse = await this.openaiClient.chat.completions.create({
+          model: config.solutionModel || "gpt-4o",
+          messages: [
+            { role: "system", content: "You are an expert exam assistant. Analyze MCQs carefully and provide accurate answers with detailed explanations." },
+            { role: "user", content: promptText }
+          ],
+          max_tokens: 4000,
+          temperature: 0.2
+        });
+
+        responseContent = mcqResponse.choices[0].message.content;
+      } else if (config.apiProvider === "gemini")  {
+        // Gemini processing
+        if (!this.geminiApiKey) {
+          return {
+            success: false,
+            error: "Gemini API key not configured. Please check your settings."
+          };
+        }
+        
+        try {
+          // Create Gemini message structure
+          const geminiMessages = [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: `You are an expert exam assistant. Analyze MCQs carefully and provide accurate answers with detailed explanations for this question:\n\n${promptText}`
+                }
+              ]
+            }
+          ];
+
+          // Make API request to Gemini
+          const response = await axios.default.post(
+            `https://generativelanguage.googleapis.com/v1beta/models/${config.solutionModel || "gemini-2.0-flash"}:generateContent?key=${this.geminiApiKey}`,
+            {
+              contents: geminiMessages,
+              generationConfig: {
+                temperature: 0.2,
+                maxOutputTokens: 4000
+              }
+            },
+            { signal }
+          );
+
+          const responseData = response.data as GeminiResponse;
+          
+          if (!responseData.candidates || responseData.candidates.length === 0) {
+            throw new Error("Empty response from Gemini API");
+          }
+          
+          responseContent = responseData.candidates[0].content.parts[0].text;
+        } catch (error) {
+          console.error("Error using Gemini API for MCQ solution:", error);
+          return {
+            success: false,
+            error: "Failed to generate MCQ solution with Gemini API. Please check your API key or try again later."
+          };
+        }
+      } else if (config.apiProvider === "anthropic") {
+        // Anthropic processing
+        if (!this.anthropicClient) {
+          return {
+            success: false,
+            error: "Anthropic API key not configured. Please check your settings."
+          };
+        }
+        
+        try {
+          const messages = [
+            {
+              role: "user" as const,
+              content: [
+                {
+                  type: "text" as const,
+                  text: `You are an expert exam assistant. Analyze MCQs carefully and provide accurate answers with detailed explanations for this question:\n\n${promptText}`
+                }
+              ]
+            }
+          ];
+
+          // Send to Anthropic API
+          const response = await this.anthropicClient.messages.create({
+            model: config.solutionModel || "claude-3-7-sonnet-20250219",
+            max_tokens: 4000,
+            messages: messages,
+            temperature: 0.2
+          });
+
+          responseContent = (response.content[0] as { type: 'text', text: string }).text;
+        } catch (error: any) {
+          console.error("Error using Anthropic API for MCQ solution:", error);
+
+          // Add specific handling for Claude's limitations
+          if (error.status === 429) {
+            return {
+              success: false,
+              error: "Claude API rate limit exceeded. Please wait a few minutes before trying again."
+            };
+          }
+
+          return {
+            success: false,
+            error: "Failed to generate MCQ solution with Anthropic API. Please check your API key or try again later."
+          };
+        }
+      }
+      
+      // Extract parts from the response
+      const correctAnswerRegex = /(?:Correct Answer:?)\s*(.*?)(?:\n|$)/i;
+      const explanationRegex = /(?:Detailed Explanation:?|Explanation:?)([\s\S]*?)(?:Reasoning:|Why Other Options|$)/i;
+      const reasoningRegex = /(?:Reasoning:?)([\s\S]*?)(?:Why Other Options|$)/i;
+      
+      const correctAnswerMatch = responseContent.match(correctAnswerRegex);
+      const explanationMatch = responseContent.match(explanationRegex);
+      const reasoningMatch = responseContent.match(reasoningRegex);
+      
+      let reasoning: string[] = [];
+      if (reasoningMatch && reasoningMatch[1]) {
+        // Extract bullet points or numbered items
+        const bulletPoints = reasoningMatch[1].match(/(?:^|\n)\s*(?:[-*•]|\d+\.)\s*(.*)/g);
+        if (bulletPoints) {
+          reasoning = bulletPoints.map(point => 
+            point.replace(/^\s*(?:[-*•]|\d+\.)\s*/, '').trim()
+          ).filter(Boolean);
+        } else {
+          // If no bullet points found, split by newlines and filter empty lines
+          reasoning = reasoningMatch[1].split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean);
+        }
+      }
+
+      const formattedResponse = {
+        mcq_solution: {
+          question: problemInfo.problem_statement,
+          options: options,
+          correct_answer: correctAnswerMatch ? correctAnswerMatch[1].trim() : "Answer not clearly identified",
+          explanation: explanationMatch ? explanationMatch[1].trim() : "Please review the response for explanation details.",
+          reasoning: reasoning.length > 0 ? reasoning : ["Analysis provided in the explanation above"]
+        }
+      };
+
+      return { success: true, data: formattedResponse };
+    } catch (error: any) {
+      if (axios.isCancel(error)) {
+        return {
+          success: false,
+          error: "Processing was canceled by the user."
+        };
+      }
+      
+      if (error?.response?.status === 401) {
+        return {
+          success: false,
+          error: "Invalid API key. Please check your settings."
+        };
+      } else if (error?.response?.status === 429) {
+        return {
+          success: false,
+          error: "API rate limit exceeded or insufficient credits. Please try again later."
+        };
+      }
+      
+      console.error("MCQ solution generation error:", error);
+      return { success: false, error: error.message || "Failed to generate MCQ solution" };
     }
   }
 

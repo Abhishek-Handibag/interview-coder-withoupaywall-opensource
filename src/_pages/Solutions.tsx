@@ -6,7 +6,7 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
 
 import ScreenshotQueue from "../components/Queue/ScreenshotQueue"
 
-import { ProblemStatementData } from "../types/solutions"
+import { ProblemStatementData, MCQSolution } from "../types/solutions"
 import SolutionCommands from "../components/Solutions/SolutionCommands"
 import Debug from "./Debug"
 import { useToast } from "../contexts/toast"
@@ -38,6 +38,112 @@ export const ContentSection = ({
     )}
   </div>
 )
+
+export const MCQSection = ({
+  mcqData,
+  isLoading
+}: {
+  mcqData: MCQSolution | null
+  isLoading: boolean
+}) => {
+  const [copied, setCopied] = useState(false)
+
+  const copyToClipboard = () => {
+    if (mcqData) {
+      const textToCopy = `Question: ${mcqData.question}\n\nCorrect Answer: ${mcqData.correct_answer}\n\nExplanation: ${mcqData.explanation}`;
+      navigator.clipboard.writeText(textToCopy).then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 2000)
+      })
+    }
+  }
+
+  return (
+    <div className="space-y-2 relative">
+      <h2 className="text-[13px] font-medium text-white tracking-wide">
+        MCQ Solution
+      </h2>
+      {isLoading ? (
+        <div className="space-y-1.5">
+          <div className="mt-4 flex">
+            <p className="text-xs bg-gradient-to-r from-gray-300 via-gray-100 to-gray-300 bg-clip-text text-transparent animate-pulse">
+              Analyzing MCQ...
+            </p>
+          </div>
+        </div>
+      ) : mcqData ? (
+        <div className="w-full relative">
+          <button
+            onClick={copyToClipboard}
+            className="absolute top-2 right-2 text-xs text-white bg-white/10 hover:bg-white/20 rounded px-2 py-1 transition z-10"
+          >
+            {copied ? "Copied!" : "Copy"}
+          </button>
+          <div className="bg-black/30 rounded-md p-4 text-[13px] leading-[1.4] text-gray-100 space-y-4">
+            
+            {/* Question */}
+            <div>
+              <h3 className="text-white font-medium mb-2">Question:</h3>
+              <p className="text-gray-200">{mcqData.question}</p>
+            </div>
+
+            {/* Options */}
+            <div>
+              <h3 className="text-white font-medium mb-2">Options:</h3>
+              <div className="space-y-1">
+                {mcqData.options.map((option, index) => (
+                  <div 
+                    key={index} 
+                    className={`p-2 rounded ${
+                      mcqData.correct_answer.toLowerCase().includes(option.toLowerCase()) || 
+                      mcqData.correct_answer.toLowerCase().includes(String.fromCharCode(65 + index).toLowerCase())
+                        ? 'bg-green-900/40 border border-green-700/50' 
+                        : 'bg-gray-800/30'
+                    }`}
+                  >
+                    <span className="font-medium text-white">{String.fromCharCode(65 + index)}.</span> {option}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Correct Answer */}
+            <div>
+              <h3 className="text-green-400 font-medium mb-2">Correct Answer:</h3>
+              <div className="bg-green-900/20 border border-green-700/30 rounded p-3">
+                <p className="text-green-100">{mcqData.correct_answer}</p>
+              </div>
+            </div>
+
+            {/* Explanation */}
+            <div>
+              <h3 className="text-white font-medium mb-2">Explanation:</h3>
+              <div className="bg-blue-900/20 border border-blue-700/30 rounded p-3">
+                <p className="text-blue-100 whitespace-pre-wrap">{mcqData.explanation}</p>
+              </div>
+            </div>
+
+            {/* Reasoning */}
+            {mcqData.reasoning && mcqData.reasoning.length > 0 && (
+              <div>
+                <h3 className="text-white font-medium mb-2">Key Reasoning:</h3>
+                <div className="bg-yellow-900/20 border border-yellow-700/30 rounded p-3">
+                  <ul className="list-disc list-inside space-y-1 text-yellow-100">
+                    {mcqData.reasoning.map((point, index) => (
+                      <li key={index}>{point}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="text-gray-400 text-sm">No MCQ solution available</div>
+      )}
+    </div>
+  )
+}
 const SolutionSection = ({
   title,
   content,
@@ -191,6 +297,7 @@ const Solutions: React.FC<SolutionsProps> = ({
   const [spaceComplexityData, setSpaceComplexityData] = useState<string | null>(
     null
   )
+  const [mcqData, setMcqData] = useState<MCQSolution | null>(null)
 
   const [isTooltipVisible, setIsTooltipVisible] = useState(false)
   const [tooltipHeight, setTooltipHeight] = useState(0)
@@ -284,9 +391,13 @@ const Solutions: React.FC<SolutionsProps> = ({
         queryClient.removeQueries({
           queryKey: ["new_solution"]
         })
+        queryClient.removeQueries({
+          queryKey: ["mcq_solution"]
+        })
 
-        // Reset screenshots
+        // Reset screenshots and MCQ data
         setExtraScreenshots([])
+        setMcqData(null)
 
         // After a small delay, clear the resetting state
         setTimeout(() => {
@@ -299,6 +410,7 @@ const Solutions: React.FC<SolutionsProps> = ({
         setThoughtsData(null)
         setTimeComplexityData(null)
         setSpaceComplexityData(null)
+        setMcqData(null)
       }),
       window.electronAPI.onProblemExtracted((data) => {
         queryClient.setQueryData(["problem_statement"], data)
@@ -320,6 +432,7 @@ const Solutions: React.FC<SolutionsProps> = ({
         setThoughtsData(solution?.thoughts || null)
         setTimeComplexityData(solution?.time_complexity || null)
         setSpaceComplexityData(solution?.space_complexity || null)
+        setMcqData(null) // Reset MCQ data on error
         console.error("Processing error:", error)
       }),
       //when the initial solution is generated, we'll set the solution data to that
@@ -329,25 +442,39 @@ const Solutions: React.FC<SolutionsProps> = ({
           return
         }
         console.log({ data })
-        const solutionData = {
-          code: data.code,
-          thoughts: data.thoughts,
-          time_complexity: data.time_complexity,
-          space_complexity: data.space_complexity
-        }
+        
+        // Check if this is MCQ data
+        if (data.mcq_solution) {
+          // Handle MCQ solution
+          queryClient.setQueryData(["mcq_solution"], data.mcq_solution)
+          setMcqData(data.mcq_solution)
+          setSolutionData(null) // Clear coding solution data
+          setThoughtsData(null)
+          setTimeComplexityData(null)
+          setSpaceComplexityData(null)
+        } else {
+          // Handle coding solution
+          const solutionData = {
+            code: data.code,
+            thoughts: data.thoughts,
+            time_complexity: data.time_complexity,
+            space_complexity: data.space_complexity
+          }
 
-        queryClient.setQueryData(["solution"], solutionData)
-        setSolutionData(solutionData.code || null)
-        setThoughtsData(solutionData.thoughts || null)
-        setTimeComplexityData(solutionData.time_complexity || null)
-        setSpaceComplexityData(solutionData.space_complexity || null)
+          queryClient.setQueryData(["solution"], solutionData)
+          setSolutionData(solutionData.code || null)
+          setThoughtsData(solutionData.thoughts || null)
+          setTimeComplexityData(solutionData.time_complexity || null)
+          setSpaceComplexityData(solutionData.space_complexity || null)
+          setMcqData(null) // Clear MCQ data
+        }
 
         // Fetch latest screenshots when solution is successful
         const fetchScreenshots = async () => {
           try {
             const existing = await window.electronAPI.getScreenshots()
             const screenshots =
-              existing.previews?.map((p) => ({
+              existing.previews?.map((p: any) => ({
                 id: p.path,
                 path: p.path,
                 preview: p.preview,
@@ -424,6 +551,10 @@ const Solutions: React.FC<SolutionsProps> = ({
         setTimeComplexityData(solution?.time_complexity ?? null)
         setSpaceComplexityData(solution?.space_complexity ?? null)
       }
+      if (event?.query.queryKey[0] === "mcq_solution") {
+        const mcqSolution = queryClient.getQueryData(["mcq_solution"]) as MCQSolution | null
+        setMcqData(mcqSolution)
+      }
     })
     return () => unsubscribe()
   }, [queryClient])
@@ -475,8 +606,8 @@ const Solutions: React.FC<SolutionsProps> = ({
       ) : (
         <div ref={contentRef} className="relative">
           <div className="space-y-3 px-4 py-3">
-          {/* Conditionally render the screenshot queue if solutionData is available */}
-          {solutionData && (
+          {/* Conditionally render the screenshot queue if solutionData or mcqData is available */}
+          {(solutionData || mcqData) && (
             <div className="bg-transparent w-fit">
               <div className="pb-3">
                 <div className="space-y-3 w-fit">
@@ -493,7 +624,7 @@ const Solutions: React.FC<SolutionsProps> = ({
           {/* Navbar of commands with the SolutionsHelper */}
           <SolutionCommands
             onTooltipVisibilityChange={handleTooltipVisibilityChange}
-            isProcessing={!problemStatementData || !solutionData}
+            isProcessing={!problemStatementData || (!solutionData && !mcqData)}
             extraScreenshots={extraScreenshots}
             credits={credits}
             currentLanguage={currentLanguage}
@@ -504,7 +635,7 @@ const Solutions: React.FC<SolutionsProps> = ({
           <div className="w-full text-sm text-black bg-black/60 rounded-md">
             <div className="rounded-lg overflow-hidden">
               <div className="px-4 py-3 space-y-4 max-w-full">
-                {!solutionData && (
+                {!solutionData && !mcqData && (
                   <>
                     <ContentSection
                       title="Problem Statement"
@@ -521,6 +652,15 @@ const Solutions: React.FC<SolutionsProps> = ({
                   </>
                 )}
 
+                {/* Show MCQ Solution */}
+                {mcqData && (
+                  <MCQSection
+                    mcqData={mcqData}
+                    isLoading={false}
+                  />
+                )}
+
+                {/* Show Coding Solutions */}
                 {solutionData && (
                   <>
                     <ContentSection

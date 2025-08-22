@@ -9,8 +9,9 @@ interface HeaderProps {
   onOpenSettings: () => void;
 }
 
-// Available programming languages
+// Available programming languages and question types
 const LANGUAGES = [
+  { value: 'mcq', label: 'MCQ' }, // MCQ questions are automatically detected, but this option allows users to indicate their preference
   { value: 'python', label: 'Python' },
   { value: 'javascript', label: 'JavaScript' },
   { value: 'java', label: 'Java' },
